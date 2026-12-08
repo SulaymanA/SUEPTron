@@ -1,6 +1,7 @@
 #include "SUEPTron/HLTSCOUTNANOProducer/interface/SuepEvent.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include "fastjet/ClusterSequence.hh"
 #include "TMatrixDSym.h"
@@ -65,22 +66,37 @@ float SuepEvent::getSphericitySystem(std::vector<fastjet::PseudoJet> system,
     float beta_z = systemJet.pz() / systemJet.e();
     ROOT::Math::Boost B(ROOT::Math::XYZVector(-beta_x, -beta_y, -beta_z));
 
-    float s_xx = 0, s_yy = 0, s_zz = 0, s_xy = 0, s_xz = 0, s_yz = 0, p_mod = 0;
+    // Sphericity tensor (analysis note Eq. 3):
+    //
+    //     S^(r)ab = sum_i |p_i|^(r-2) p_i^a p_i^b / sum_i |p_i|^r
+    //
+    // The analysis uses r = 1, NOT the traditional r = 2. With r = 2 each
+    // constituent enters weighted by |p|^2, so the one or two hardest tracks
+    // dominate the tensor and drag it toward a single axis -- sphericity comes
+    // out biased low. r = 1 weights linearly, so the many soft tracks that make
+    // a SUEP decay isotropic actually count, and it is IRC safe.
+    //
+    // Specialised to r = 1: the weight |p|^(r-2) is just 1/|p| and the
+    // normalisation sum_i |p_i|^r is just sum_i |p_i|, so no pow() is needed.
+    double s_xx = 0, s_yy = 0, s_zz = 0, s_xy = 0, s_xz = 0, s_yz = 0, p_norm = 0;
     for (auto& pj : system) {
         ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double>> v(pj.px(), pj.py(), pj.pz(), pj.e());
         auto vb = B(v);
-        s_xx += vb.px() * vb.px();
-        s_yy += vb.py() * vb.py();
-        s_zz += vb.pz() * vb.pz();
-        s_xy += vb.px() * vb.py();
-        s_xz += vb.px() * vb.pz();
-        s_yz += vb.py() * vb.pz();
-        p_mod += vb.px()*vb.px() + vb.py()*vb.py() + vb.pz()*vb.pz();
+        const double pmag = std::sqrt(vb.px()*vb.px() + vb.py()*vb.py() + vb.pz()*vb.pz());
+        if (pmag <= 0.) continue;               // a track at rest carries no direction
+        const double w = 1. / pmag;             // |p|^(r-2) with r = 1
+        s_xx += w * vb.px() * vb.px();
+        s_yy += w * vb.py() * vb.py();
+        s_zz += w * vb.pz() * vb.pz();
+        s_xy += w * vb.px() * vb.py();
+        s_xz += w * vb.px() * vb.pz();
+        s_yz += w * vb.py() * vb.pz();
+        p_norm += pmag;                         // |p|^r with r = 1
     }
-    if (p_mod == 0) return 0.f;
+    if (p_norm <= 0.) return 0.f;
 
-    s_xx /= p_mod; s_yy /= p_mod; s_zz /= p_mod;
-    s_xy /= p_mod; s_xz /= p_mod; s_yz /= p_mod;
+    s_xx /= p_norm; s_yy /= p_norm; s_zz /= p_norm;
+    s_xy /= p_norm; s_xz /= p_norm; s_yz /= p_norm;
 
     TMatrixDSym S(3);
     S(0,0)=s_xx; S(0,1)=s_xy; S(0,2)=s_xz;
